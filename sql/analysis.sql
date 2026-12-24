@@ -146,3 +146,46 @@ on oi.order_id = o.order_id
 where o.order_status = 'delivered'
 group by s.seller_id
 order by total_sales desc limit 5
+
+-- Top 10 Customers
+select c.customer_unique_id, count(distinct o.order_id) as total_orders, sum(oi.price) as total_sales, round(sum(oi.price)::numeric/nullif(count(distinct o.order_id),0),2) as aov
+from analytics_olist.order_items oi
+inner join analytics_olist.orders o
+on oi.order_id = o.order_id
+inner join analytics_olist.customers c
+on o.customer_id = c.customer_id
+where o.order_status = 'delivered'
+group by c.customer_unique_id
+order by total_sales desc limit 10
+
+-- Top 10 Products
+select p.product_id, p.product_category_name,count(oi.order_item_id) as unit_sold, count(distinct o.order_id) as total_orders,sum(oi.price) as revenue, round(sum(oi.price)::numeric/nullif(count(oi.order_item_id),0),2) as avg_price
+from analytics_olist.products p
+inner join analytics_olist.order_items oi
+on p.product_id = oi.product_id
+inner join analytics_olist.orders o
+on oi.order_id = o.order_id
+where o.order_status = 'delivered'
+group by p.product_id,p.product_category_name
+order by revenue desc limit 10
+
+-- Product Category Performance
+select p.product_category_name,count(oi.order_item_id) as unit_sold, count(distinct o.order_id) as total_orders,sum(oi.price) as revenue, round(sum(oi.price)::numeric/nullif(count(oi.order_item_id),0),2) as avg_price
+from analytics_olist.products p
+inner join analytics_olist.order_items oi
+on p.product_id = oi.product_id
+inner join analytics_olist.orders o
+on oi.order_id = o.order_id
+where o.order_status = 'delivered'
+group by p.product_category_name
+order by revenue desc limit 10
+
+-- Payment Method Analysis
+select p.payment_type,count(p.payment_sequential) as transactions,count(distinct o.order_id) as orders, sum(p.payment_value) as payment_value, round(sum(p.payment_value)::numeric/nullif(count(distinct p.payment_sequential),0),2) as avg_payment
+from analytics_olist.payments p
+inner join analytics_olist.orders o
+on p.order_id  = o.order_id
+where o.order_status = 'delivered'
+group by p.payment_type
+order by payment_value desc
+ 
