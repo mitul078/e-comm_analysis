@@ -3,6 +3,7 @@ select * from analytics_olist.order_items limit 2
 select * from analytics_olist.customers limit 2
 select * from analytics_olist.products limit 2
 select * from analytics_olist.payments limit 2
+select * from analytics_olist.reviews limit 2
 
 -- Monthly Revenue
 select 
@@ -188,4 +189,156 @@ on p.order_id  = o.order_id
 where o.order_status = 'delivered'
 group by p.payment_type
 order by payment_value desc
- 
+
+-- Review Score Analysis
+with order_category as (
+	select distinct oi.order_id, p.product_category_name
+	from analytics_olist.order_items oi
+	inner join analytics_olist.products p
+	on oi.product_id = p.product_id
+)
+select oc.product_category_name, count(*) as total_reviews, round(avg(r.review_score)::numeric,2) as avg_review, count(*) filter(where r.review_score in (4,5)) as positive_review, count(*) filter(where r.review_score in (1,2)) as negative_review
+from order_category oc
+inner join analytics_olist.reviews r
+on oc.order_id= r.order_id
+inner join analytics_olist.orders o
+on r.order_id = o.order_id
+where o.order_status = 'delivered'
+group by oc.product_category_name
+order by avg_review desc limit 10
+
+-- Payment Type Revenue
+select p.payment_type, sum(p.payment_value) as total_payment, round(sum(p.payment_value)::numeric/nullif(sum(sum(p.payment_value)) over(),0) * 100,2) as revenue_pct  
+from analytics_olist.payments p
+inner join analytics_olist.orders o
+on p.order_id = o.order_id
+where o.order_status = 'delivered'
+group by p.payment_type
+order by total_payment desc 
+
+-- Running Monthly Revenue
+with monthly_revenue as (
+	select 
+		date_trunc('month',o.order_purchase_timestamp)::date as order_month,
+		sum(oi.price) as revenue
+	from analytics_olist.order_items oi
+	inner join analytics_olist.orders o
+	on oi.order_id = o.order_id
+	where o.order_status ='delivered'
+	group by order_month	
+)
+select 
+	order_month,
+	revenue,
+	sum(revenue) over (
+		order by order_month
+		rows between unbounded preceding and current row
+	) as running_total
+from monthly_revenue
+order by order_month
+
+-- Top 3 Products in each Category
+with product_revenue as (
+	select 
+		p.product_id,
+		p.product_category_name,
+		sum(oi.price) as total_sales 
+	from analytics_olist.order_items oi
+	inner join analytics_olist.products p
+	on oi.product_id = p.product_id
+	inner join analytics_olist.orders o
+	on oi.order_id = o.order_id
+	where o.order_status ='delivered'
+	group by p.product_id,p.product_category_name
+),rank_products as (
+	select product_id,product_category_name,total_sales,row_number() over(partition by product_category_name order by total_sales desc) as product_rank
+	from product_revenue
+)
+select * from rank_products
+where product_rank <=3
+order by product_category_name,product_rank
+
+
+-- Find Customers who never placed Order
+select c.customer_unique_id,c.customer_id
+from analytics_olist.customers c
+left join analytics_olist.orders o
+on c.customer_id = o.customer_id
+where o.order_id is null
+
+-- Customer Spending above Average
+with customer_revenue as (
+	select c.customer_unique_id, sum(oi.price) as total_sales
+	from analytics_olist.order_items oi
+	inner join analytics_olist.orders o
+	on oi.order_id = o.order_id
+	inner join analytics_olist.customers c
+	on o.customer_id = c.customer_id
+	where o.order_status = 'delivered'
+	group by c.customer_unique_id
+),average_sales as (
+	select avg(total_sales) as avg_sales
+	from customer_revenue
+)
+select * from customer_revenue
+cross join average_sales 
+where total_sales > avg_sales
+order by total_sales desc
+
+-- Customer's First and Latest 
+select 
+	c.customer_unique_id, count(distinct o.order_id) as total_orders, min(o.order_purchase_timestamp)::date as first_order_date, max(o.order_purchase_timestamp)::date as latest_order_date,  max(o.order_purchase_timestamp)::date - min(o.order_purchase_timestamp)::date as days_between
+from analytics_olist.orders o
+inner join analytics_olist.customers c
+on o.customer_id = c.customer_id
+where o.order_status = 'delivered'
+group by c.customer_unique_id
+order by total_orders desc
+
+-- Revenue by Order Status
+select  o.order_status, count(distinct o.order_id) as total_orders, sum(oi.price) as total_revenue, round(sum(oi.price)::numeric/nullif(count(distinct o.order_id),0),2) as aov
+from analytics_olist.order_items oi
+inner join analytics_olist.orders o
+on oi.order_id = o.order_id
+group by o.order_status
+order by total_revenue desc
+
+-- Optimization
+CREATE INDEX idx_orders_status
+ON analytics_olist.orders(order_status);
+
+EXPLAIN ANALYZE
+SELECT *
+FROM analytics_olist.orders
+WHERE order_status = 'delivered';
+
+EXPLAIN ANALYZE
+SELECT
+    order_id,
+    order_status
+FROM analytics_olist.orders
+WHERE order_status = 'delivered';
+
+EXPLAIN ANALYZE
+SELECT *
+FROM analytics_olist.orders
+WHERE order_status = 'canceled';
+
+-- Monthly Top 3 Product Category
+with monthly_revenue as (
+	select date_trunc('month', o.order_purchase_timestamp)::date as order_month,p.product_category_name,count(distinct o.order_id) as total_orders,count(oi.order_item_id) as units, sum(oi.price) as revenue
+	from analytics_olist.order_items oi
+	inner join analytics_olist.orders o
+	on oi.order_id = o.order_id
+	inner join analytics_olist.products p
+	on oi.product_id = p.product_id
+	where o.order_status = 'delivered'
+	group by order_month, p.product_category_name
+),
+ranked_category as (
+	select order_month, product_category_name,total_orders,units, revenue,dense_rank() over(partition by order_month order by revenue desc) as category_rank
+	from monthly_revenue
+)
+select * from ranked_category
+where category_rank <=3
+order by order_month, category_rank
